@@ -50,14 +50,30 @@ function probeClone(inst) {
     execFileSync('spctl', ['-a', '-t', 'exec', '-vvv', inst.bundlePath], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     log('probe spctl: accepted');
   } catch (e) { log('probe spctl:', String((e && (e.stderr || e.message)) || e).trim().slice(0, 300)); }
-  // 3) run the binary directly and capture its own output
-  try {
-    execFileSync(bin, ['--user-data-dir=' + inst.dataDir, '--no-sandbox'], { timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    log('probe direct-run: exited 0 (did NOT crash when run directly)');
-  } catch (e) {
-    const out = String((e && e.stdout) || '') + String((e && e.stderr) || '');
-    log('probe direct-run output [signal=' + (e && e.signal) + ' status=' + (e && e.status) + ']:\n' + (out.trim().slice(0, 1500) || (e && e.message || '').slice(0, 300)));
+  // (No longer runs a second copy of Claude on the same profile to "probe" it:
+  // on slow machines the real window was still starting, and the probe — killed
+  // after 6s — could take over its profile and close it.)
+}
+
+// Environment for a launched Claude: ours minus anything that belongs to
+// Claude Profiles itself. Inherited AppImage variables (APPDIR, LD_LIBRARY_PATH
+// pointing into our temporary mount) break a running Claude on Linux once we
+// quit or update; Electron/Node variables can change how Claude starts.
+const DROP_ENV = /^(APPDIR|APPIMAGE|ARGV0|OWD|ELECTRON_[A-Z_]*|NODE_OPTIONS|NODE_PATH|CHROME_DESKTOP|ORIGINAL_XDG_CURRENT_DESKTOP|GDK_PIXBUF_MODULE_FILE|GIO_MODULE_DIR|GSETTINGS_SCHEMA_DIR|CP_[A-Z_]*)$/;
+function cleanEnv(env = process.env) {
+  const out = {};
+  const appdir = env.APPDIR || '';
+  const fromUs = (v) => (appdir && String(v).includes(appdir)) || /\/\.mount_[^/]*/.test(String(v));
+  for (const [k, v] of Object.entries(env)) {
+    if (DROP_ENV.test(k)) continue;
+    if (/^(LD_LIBRARY_PATH|LD_PRELOAD|PATH|XDG_DATA_DIRS|PYTHONPATH|PERLLIB|QT_PLUGIN_PATH)$/.test(k)) {
+      const kept = String(v).split(':').filter((p) => p && !fromUs(p)).join(':');
+      if (kept) out[k] = kept;
+      continue;
+    }
+    out[k] = v;
   }
+  return out;
 }
 
 function launch(inst) {
@@ -75,15 +91,15 @@ function launch(inst) {
   if (process.platform === 'darwin') {
     if (inst.mode === 'custom' && inst.bundlePath) {
       log('launch custom:', inst.name, 'bundle=', inst.bundlePath, 'exists=', fs.existsSync(inst.bundlePath));
-      child = spawn('open', ['-n', inst.bundlePath, '--args', arg], { detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      child = spawn('open', ['-n', inst.bundlePath, '--args', arg], { detached: true, stdio: ['ignore', 'ignore', 'pipe'], env: cleanEnv() });
       let oerr = '';
       try { if (child && child.stderr && typeof child.stderr.on === 'function') child.stderr.on('data', (d) => { oerr += d; }); } catch (_) {}
       try { if (child && typeof child.on === 'function') child.on('exit', (code) => { if (code || oerr.trim()) log('open exited code', code, oerr.trim().slice(0, 300)); }); } catch (_) {}
       const t0 = Date.now();
       const timer = setTimeout(() => {
         if (info.pidFor(inst)) log('custom clone running OK:', inst.name);
-        else { log('custom clone NOT running ~3s after launch — likely crashed at startup:', inst.name); readLatestCrash(inst, t0); probeClone(inst); }
-      }, 3000);
+        else { log('custom clone NOT running ~12s after launch — likely crashed at startup:', inst.name); readLatestCrash(inst, t0); probeClone(inst); }
+      }, 12000); // slow Macs (e.g. 2019 Intel) can take >3s to start Claude
       if (timer && typeof timer.unref === 'function') timer.unref();
     } else {
       // Quick Launch: start Claude through LaunchServices (`open -n`) so it runs
@@ -96,26 +112,26 @@ function launch(inst) {
       const app = platform.claudeAppPath();
       if (app) {
         log('launch quick (open -n):', inst.name, 'app=', app);
-        child = spawn('open', ['-n', '-a', app, '--args', arg], { detached: true, stdio: 'ignore' });
+        child = spawn('open', ['-n', '-a', app, '--args', arg], { detached: true, stdio: 'ignore', env: cleanEnv() });
         const bin = path.join(app, 'Contents', 'MacOS', 'Claude');
         // Fallback: if LaunchServices refuses, run the inner binary directly (old behaviour).
         if (child && typeof child.on === 'function') child.on('exit', (code) => {
           if (code && fs.existsSync(bin)) {
             log('open -n failed (code ' + code + '), falling back to direct exec:', inst.name);
-            spawn(bin, [arg], { detached: true, stdio: 'ignore' }).unref();
+            spawn(bin, [arg], { detached: true, stdio: 'ignore', env: cleanEnv() }).unref();
           }
         });
       } else {
         log('launch quick (open fallback — Claude.app path not found):', inst.name);
-        child = spawn('open', ['-n', '-a', 'Claude', '--args', arg], { detached: true, stdio: 'ignore' });
+        child = spawn('open', ['-n', '-a', 'Claude', '--args', arg], { detached: true, stdio: 'ignore', env: cleanEnv() });
       }
     }
   } else if (process.platform === 'win32') {
     const exe = platform.claudeAppPath();
     if (!exe) throw new Error('Claude.exe not found');
-    child = spawn(exe, [arg], { detached: true, stdio: 'ignore' });
+    child = spawn(exe, [arg], { detached: true, stdio: 'ignore', env: cleanEnv() });
   } else {
-    child = spawn('claude', [arg], { detached: true, stdio: 'ignore' });
+    child = spawn('claude', [arg], { detached: true, stdio: 'ignore', env: cleanEnv() });
   }
   child.unref();
   store.update(inst.id, { lastLaunchedAt: new Date().toISOString(), launches: (inst.launches || 0) + 1 });
@@ -136,4 +152,4 @@ function isRunning(inst) {
   });
 }
 
-module.exports = { launch, isRunning };
+module.exports = { launch, isRunning, cleanEnv };

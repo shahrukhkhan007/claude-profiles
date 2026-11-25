@@ -47,6 +47,19 @@ function projLabel(list, key) {
   return parts.slice(-2).join('/') || key;
 }
 const SESS_SORTS = [['recent', 'Most recent'], ['oldest', 'Oldest'], ['name', 'Name A–Z'], ['project', 'Project']];
+// Why a profile stopped on its own (recorded by the main-process watcher).
+const EXIT_TEXT = {
+  'claude-update': 'Claude restarted to install an update',
+  crashed: 'Claude crashed',
+  'out-of-memory': 'Closed by the system (out of memory)',
+  unknown: 'Closed unexpectedly',
+};
+function exitSummary(x) {
+  if (!x || !x.at) return '';
+  const t = new Date(x.at);
+  const when = Date.now() - t.getTime() < 20 * 3600e3 ? t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : t.toLocaleDateString();
+  return `Closed ${when} · ${EXIT_TEXT[x.reason] || EXIT_TEXT.unknown}${x.relaunched ? ' · reopened' : ''}`;
+}
 function fmt(dt) { try { return dt ? new Date(dt).toLocaleString() : '—'; } catch (_) { return '—'; } }
 
 function Avatar({ color, iconData, name, lg, sm }) {
@@ -243,6 +256,7 @@ export default function App() {
   // Self-update: info from GitHub Releases + where we are in check → download → install.
   const [upd, setUpd] = useState({ phase: 'idle', info: null, progress: 0, error: null, dismissed: false });
   const [autoUpd, setAutoUpd] = useState(true);
+  const [autoRelaunch, setAutoRelaunch] = useState(true);
   const [step, setStep] = useState(0);
 
   const refresh = useCallback(async () => { if (api) setInstances(await api.list()); }, []);
@@ -312,6 +326,7 @@ export default function App() {
       if (s && Array.isArray(s.hiddenProjects)) setHiddenProjects(new Set(s.hiddenProjects));
       if (s && s.sessionSort) setBridgeSort(s.sessionSort);
       if (s && s.autoUpdateCheck === false) setAutoUpd(false);
+      if (s && s.autoRelaunchAfterUpdate === false) setAutoRelaunch(false);
       if (v) setAppVersion(v);
       // First-run tour: shown once per app version (per build); reappears after a version change.
       if (!(api && api.e2e) && (!s || s.onboardingSeenVersion !== (v || ''))) setOnboard(true);
@@ -324,11 +339,13 @@ export default function App() {
       if (!st) return;
       setUpd((u) => ({ ...u, info: st.info || u.info, phase: st.downloading ? 'downloading' : st.downloaded ? 'ready' : u.phase, progress: st.progress || 0 }));
     });
-    return api.onUpdate((ev) => {
+    const offProfiles = api.onProfilesChanged ? api.onProfilesChanged(() => refresh()) : null;
+    const offUpd = api.onUpdate((ev) => {
       if (ev.type === 'available') setUpd((u) => ({ ...u, info: ev.info }));
       if (ev.type === 'progress') setUpd((u) => ({ ...u, phase: 'downloading', progress: ev.progress }));
     });
-  }, []);
+    return () => { if (offUpd) offUpd(); if (offProfiles) offProfiles(); };
+  }, [refresh]);
   useEffect(() => { const t = setTimeout(() => setSplash(false), 1150); return () => clearTimeout(t); }, []);
   useEffect(() => { const r = document.documentElement; if (theme === 'system') r.removeAttribute('data-theme'); else r.setAttribute('data-theme', theme); lsSet('theme', theme); }, [theme]);
   useEffect(() => { document.documentElement.classList.toggle('glass', glass); lsSet('glass', glass ? '1' : '0'); if (api && api.setGlass) api.setGlass(glass); }, [glass]);
@@ -474,6 +491,8 @@ export default function App() {
       <h3>Updates</h3>
       <div className="set-row"><div><div className="lbl">Check for updates automatically</div><div className="hint">Asks GitHub Releases for a newer version. Nothing else is sent.</div></div>
         <button className={'toggle' + (autoUpd ? ' on' : '')} onClick={() => { const v = !autoUpd; setAutoUpd(v); if (api && api.setSettings) api.setSettings({ autoUpdateCheck: v }); }} aria-label="Check for updates automatically"><span className="knob" /></button></div>
+      <div className="set-row"><div><div className="lbl">Reopen profiles after Claude updates itself</div><div className="hint">When idle, Claude quietly quits to install its own updates; in a profile it doesn't come back by itself. This reopens it (up to 3 times an hour).</div></div>
+        <button className={'toggle' + (autoRelaunch ? ' on' : '')} onClick={() => { const v = !autoRelaunch; setAutoRelaunch(v); if (api && api.setSettings) api.setSettings({ autoRelaunchAfterUpdate: v }); }} aria-label="Reopen profiles after Claude updates itself"><span className="knob" /></button></div>
     </section>
   );
   const Sessions = (
@@ -766,7 +785,9 @@ export default function App() {
             <Avatar color={it.color} iconData={it.iconData} name={it.name} />
             <div className="who">
               <div className="nm">{it.name}{it.updateAvailable && <span className="badge-upd">update</span>}{it.buildError && <span className="badge-err">error</span>}</div>
-              <div className="sub">{it.lastLaunchedAt ? 'Last opened ' + new Date(it.lastLaunchedAt).toLocaleDateString() : (it.mode === 'custom' ? 'Custom profile' : 'Quick-launch profile')}</div>
+              <div className="sub">{!it.running && it.lastExit && it.lastLaunchedAt && it.lastExit.at > it.lastLaunchedAt
+                ? <span className={'exit-note ' + (it.lastExit.reason || 'unknown')} title={it.lastExit.detail || ''}>{exitSummary(it.lastExit)}</span>
+                : (it.lastLaunchedAt ? 'Last opened ' + new Date(it.lastLaunchedAt).toLocaleDateString() : (it.mode === 'custom' ? 'Custom profile' : 'Quick-launch profile'))}</div>
             </div>
             <div className={'status' + (it.running ? ' on' : '')}><span className="dot" />{it.running ? 'Running' : 'Stopped'}</div>
             <div className="actions" onClick={(e) => e.stopPropagation()}>
@@ -801,6 +822,7 @@ export default function App() {
                 <div className="mgrid">
                   <div className="kv"><span className="k">Created</span><span className="v">{fmt(detail.createdAt)}</span></div>
                   <div className="kv"><span className="k">Last launched</span><span className="v">{fmt(detail.lastLaunchedAt)}</span></div>
+                  {detail.lastExit && <div className="kv full"><span className="k">Last stop</span><span className="v" title={detail.lastExit.detail || ''}>{exitSummary(detail.lastExit)}{detail.lastExit.detail ? ' — ' + detail.lastExit.detail : ''}</span></div>}
                   <div className="kv"><span className="k">Uptime</span><span className="v">{detail.uptime || '—'}</span></div>
                   <div className="kv"><span className="k">Memory</span><span className="v">{detail.memoryMB ? detail.memoryMB + ' MB' : '—'}</span></div>
                   <div className="kv"><span className="k">Claude version</span><span className="v">{detail.claudeVersion || (env && env.version) || '—'}</span></div>

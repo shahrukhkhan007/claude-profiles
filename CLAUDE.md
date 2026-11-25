@@ -23,6 +23,7 @@ user's conversations.
   - `index.js` — the public engine API called over IPC.
   - `bridge.js` — session import: registers shared `~/.claude/projects` transcripts in a profile's sidebar.
   - `updater.js` — self-update from GitHub Releases (unsigned-friendly; no electron-updater).
+  - `watch.js` — notices profiles that stop on their own, records why, reopens after Claude's update quit.
   - `log.js` — logger (writes to `~/.claude-profiles/logs/` and, in dev, `.cp-debug.log`).
 - `electron/` — `main.js` (window, tray, IPC handlers), `preload.js` (exposes `window.api`).
 - `src/` — React renderer: `App.jsx`, `styles.css`, `main.jsx`. **JSX, no TypeScript.**
@@ -111,6 +112,17 @@ user's conversations.
   with an AppRun that adds `--no-sandbox` only when the sysctl is `1` and
   `unshare --user --map-root-user` fails. The `.deb` is untouched. Test launches with
   `systemd-run --user`: a shell started from Claude Desktop inherits its AppArmor profile and hides the crash.
+- **Claude quits itself to update ("stealth update")** when idle: every profile is a full
+  Claude with its own updater. It writes `update-attempt` / `stealth-relaunch` into the
+  profile's data dir, quits, and in a profile does not come back (and the install fails
+  while another Claude runs from the same app). `engine/watch.js` detects this, records
+  the reason (`lastExit` / `exitHistory`) and reopens it (max 3/hour). `disableAutoUpdates`
+  exists but only as machine-wide policy, which would also stop the main Claude updating.
+- **Never change a clone's bundle while it runs** (re-sign / rebuild): macOS kills it.
+  `whileStopped()` in `index.js` stops gracefully, does the work, reopens.
+- **Never start a second Claude on a profile's data dir** (the old post-launch "probe" did;
+  on slow Macs it took over and closed the real window).
+- **Launch Claude with `cleanEnv()`**: our AppImage/Electron variables must not leak into it.
 - Cloned apps prompt once for macOS Keychain access ("Claude Safe Storage") — expected.
 - Don't commit build output: `release/`, `dist/`, `node_modules/`, `.cp-debug.log`.
 

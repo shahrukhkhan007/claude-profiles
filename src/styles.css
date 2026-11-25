@@ -444,3 +444,7 @@ body{font-family:var(--sans);background:var(--bg);color:var(--ink);-webkit-font-
 .dock-preview img{width:52px;height:52px;display:block}
 .dock-preview span{font:600 10px var(--sans);color:var(--ink3);text-transform:uppercase;letter-spacing:.05em}
 .icon.has-img{background:#fff}
+
+/* Why a profile stopped on its own */
+.exit-note{color:var(--ink3)}
+.exit-note.crashed,.exit-note.out-of-memory,.exit-note.unknown{color:#b07a12}
