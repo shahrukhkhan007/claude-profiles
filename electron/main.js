@@ -4,6 +4,14 @@ const path = require('path');
 const engine = require('../engine');
 const cplog = require('../engine/log');
 const updater = require('../engine/updater');
+const { createWatcher } = require('../engine/watch');
+const launcher = require('../engine/launch');
+const detailInfo = require('../engine/detail');
+const store = require('../engine/instances');
+
+// Notices profiles that stop on their own (e.g. Claude's silent update quit),
+// records why, and reopens them after an update quit. Runs while our window is closed.
+let watcher = { expectStop() {}, tick: async () => [] };
 
 const DEV_URL = 'http://127.0.0.1:5173';
 // Runtime assets: from build/ in dev, from Resources/assets in the packaged app (see build.extraResources).
@@ -174,19 +182,19 @@ function registerIpc() {
   ipcMain.handle('env:info', () => engine.envInfo());
   ipcMain.handle('instances:list', () => engine.listInstances());
   ipcMain.handle('instances:add', async (_e, data) => { const r = engine.addInstance(data); refreshTray(); return r; });
-  ipcMain.handle('instances:remove', async (_e, arg) => { const id = arg && typeof arg === 'object' ? arg.id : arg; const keepData = arg && typeof arg === 'object' ? !!arg.keepData : false; const r = await engine.removeInstance(id, keepData); refreshTray(); return r; });
+  ipcMain.handle('instances:remove', async (_e, arg) => { const id = arg && typeof arg === 'object' ? arg.id : arg; const keepData = arg && typeof arg === 'object' ? !!arg.keepData : false; watcher.expectStop(id); const r = await engine.removeInstance(id, keepData); refreshTray(); return r; });
   ipcMain.handle('instances:launch', async (_e, id) => { const r = await engine.launch(id); refreshTray(); return r; });
-  ipcMain.handle('instances:rebuild', async (_e, id) => { const r = engine.rebuild(id); refreshTray(); return r; });
+  ipcMain.handle('instances:rebuild', async (_e, id) => { watcher.expectStop(id, 120000); const r = await engine.rebuild(id); refreshTray(); return r; });
   ipcMain.handle('instances:status', (_e, id) => engine.status(id));
   ipcMain.handle('instances:detail', (_e, id) => engine.getDetail(id));
   ipcMain.handle('instances:bridgePreview', (_e, id) => engine.sessionBridge(id, { apply: false }));
   ipcMain.handle('instances:bridgeApply', async (_e, arg) => { const id = arg && typeof arg === 'object' ? arg.id : arg; const only = arg && typeof arg === 'object' ? arg.only : null; const r = await engine.sessionBridge(id, { apply: true, only }); refreshTray(); return r; });
   ipcMain.handle('instances:sessionList', (_e, id) => engine.sessionList(id));
-  ipcMain.handle('instances:archive', async (_e, id) => { const r = await engine.archiveInstance(id); refreshTray(); return r; });
+  ipcMain.handle('instances:archive', async (_e, id) => { watcher.expectStop(id); const r = await engine.archiveInstance(id); refreshTray(); return r; });
   ipcMain.handle('instances:restore', async (_e, id) => { const r = engine.restoreInstance(id); refreshTray(); return r; });
   ipcMain.handle('instances:front', (_e, id) => engine.bringToFront(id));
   ipcMain.handle('instances:reveal', (_e, id) => engine.reveal(id));
-  ipcMain.handle('instances:stop', async (_e, id) => { const r = await engine.stop(id); refreshTray(); return r; });
+  ipcMain.handle('instances:stop', async (_e, id) => { watcher.expectStop(id); const r = await engine.stop(id); refreshTray(); return r; });
   ipcMain.handle('dialog:pickIcon', async () => {
     const parent = win && !win.isDestroyed() ? win : undefined;
     const r = await dialog.showOpenDialog(parent, {
@@ -219,9 +227,17 @@ function registerIpc() {
     }
     return { path: p, dataUrl };
   });
-  ipcMain.handle('instances:update', (_e, arg) => { const r = engine.updateInstance(arg.id, arg.patch); refreshTray(); return r; });
+  ipcMain.handle('instances:update', async (_e, arg) => { watcher.expectStop(arg.id, 120000); const r = await engine.updateInstance(arg.id, arg.patch); refreshTray(); return r; });
   ipcMain.handle('app:version', () => app.getVersion());
-  ipcMain.handle('app:logs', () => ({ path: cplog.LOG_FILE, text: cplog.tail(400) }));
+  ipcMain.handle('app:logs', () => {
+    // Diagnostics: why each profile last stopped on its own, then the log tail.
+    let stops = '';
+    try {
+      for (const i of store.list()) for (const x of (i.exitHistory || []).slice(-5)) stops += `${x.at}  ${i.name} (${i.mode})  ${x.reason}${x.relaunched ? ' → reopened' : ''}  up ${x.uptimeSec}s  ${x.detail || ''}\n`;
+    } catch (_) {}
+    const head = `Claude Profiles ${app.getVersion()} · ${process.platform} ${process.arch} · Electron ${process.versions.electron}\n` + (stops ? `\nProfile stops (newest last):\n${stops}` : '\nNo unexpected profile stops recorded.\n');
+    return { path: cplog.LOG_FILE, text: head + '\n' + cplog.tail(400) };
+  });
   ipcMain.handle('app:openExternal', (_e, url) => { try { if (/^https?:\/\//.test(String(url))) shell.openExternal(url); } catch (_) {} return { ok: true }; });
   ipcMain.handle('app:getSettings', () => { try { return engine.getSettings(); } catch (_) { return {}; } });
   ipcMain.handle('app:setSettings', (_e, patch) => {
@@ -247,6 +263,20 @@ app.whenReady().then(() => {
   registerIpc();
   createWindow();
   createTray(); // menu bar presence in dev + prod
+  if (!process.env.CP_TEST && !process.env.CP_E2E) {
+    watcher = createWatcher({
+      list: () => store.list(),
+      isRunning: (inst) => launcher.isRunning(inst),
+      pidFor: (inst) => detailInfo.pidFor(inst),
+      relaunch: (inst) => engine.launch(inst.id).then(() => refreshTray()),
+      getSettings: () => engine.getSettings(),
+      recordExit: (id, exit) => engine.recordExit(id, exit),
+      log: (...a) => cplog.log(...a),
+    });
+    const tick = () => watcher.tick().then((ev) => { if (ev.length) { refreshTray(); sendToWin('profiles:changed', ev); } }).catch(() => {});
+    tick();
+    setInterval(tick, 10 * 1000).unref();
+  }
   // Background update check (packaged builds only; can be turned off in Settings).
   const autoCheck = () => {
     let on = true;

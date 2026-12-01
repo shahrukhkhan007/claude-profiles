@@ -444,3 +444,24 @@ body{font-family:var(--sans);background:var(--bg);color:var(--ink);-webkit-font-
 .dock-preview img{width:52px;height:52px;display:block}
 .dock-preview span{font:600 10px var(--sans);color:var(--ink3);text-transform:uppercase;letter-spacing:.05em}
 .icon.has-img{background:#fff}
+
+/* Why a profile stopped on its own */
+.exit-note{color:var(--ink3)}
+.exit-note.crashed,.exit-note.out-of-memory,.exit-note.unknown{color:#b07a12}
+
+/* Import dialog sizes: normal / large / full screen, plus drag-to-resize (bottom-right corner).
+   The list fills whatever height the dialog has, so a bigger dialog shows more sessions. */
+.modal.bwide{width:min(660px, 94vw);max-width:calc(100vw - 24px);height:min(720px, calc(100vh - 40px));max-height:calc(100vh - 24px);min-width:min(480px, 94vw);min-height:min(420px, calc(100vh - 40px));resize:both}
+.modal.bwide.bsize-large{width:min(1000px, 96vw);height:calc(100vh - 40px)}
+.modal.bwide.bsize-full{width:calc(100vw - 24px);height:calc(100vh - 24px);max-width:none;max-height:none;border-radius:12px;resize:none}
+.overlay:has(.bsize-full){padding:12px}
+.modal.bwide > .modal-h,.modal.bwide > .modal-f{flex:none}
+.modal.bwide .bridge-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.modal.bwide .bridge-body > *{flex:none}
+.modal.bwide .bridge-body > .sesslist,.modal.bwide .bridge-body > .sess-empty{flex:1 1 auto;min-height:120px;max-height:none}
+.bridge-h{position:relative;padding-right:84px}
+.bridge-h h3{cursor:default;user-select:none}
+.bsize-btns{position:absolute;top:12px;right:14px;display:flex;gap:4px}
+.bsize-btns .iconbtn{width:30px;height:30px;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;background:none;color:var(--ink2);cursor:pointer}
+.bsize-btns .iconbtn:hover{background:color-mix(in srgb, var(--ink) 7%, transparent);color:var(--ink)}
+.bsize-btns .iconbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}

@@ -13,8 +13,10 @@ const FILE = path.join(CONFIG_DIR, 'settings.json');
 const DEFAULTS = {
   trayGlyph: 'auto', // 'auto' (template, adapts) | 'light' (white) | 'dark' (black)
   autoUpdateCheck: true, // ask GitHub Releases for a newer version in the background
+  autoRelaunchAfterUpdate: true, // reopen a profile after Claude quits it to install an update
   hiddenProjects: [], // project folders hidden in the session-import list
   sessionSort: 'recent',
+  importDialogSize: 'normal', // session-import dialog: 'normal' | 'large' | 'full'
 };
 
 function read() {

@@ -48,5 +48,14 @@ test('import list keeps project cards full height with many projects', async () 
   const list = await win.locator('.sesslist').evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
   expect(list.scroll).toBeGreaterThan(list.client); // overflows → scrolls
 
+  // Full screen gives the list more room (and is remembered); it can be undone.
+  await win.getByRole('button', { name: 'Full screen' }).click();
+  await expect(win.locator('.modal.bsize-full')).toBeVisible();
+  const fullH = await win.locator('.sesslist').evaluate((el) => el.clientHeight);
+  expect(fullH).toBeGreaterThan(list.client);
+  for (const h of await win.locator('.sessgroup').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(h).toBeGreaterThan(60);
+  await win.getByRole('button', { name: 'Exit full screen' }).click();
+  await expect(win.locator('.modal.bsize-normal')).toBeVisible();
+
   await app.close();
 });

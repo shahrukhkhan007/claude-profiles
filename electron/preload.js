@@ -32,6 +32,12 @@ contextBridge.exposeInMainWorld('api', {
   updateState: () => ipcRenderer.invoke('update:state'),
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
+  // Main-process watcher noticed a profile stop on its own; the renderer refreshes.
+  onProfilesChanged: (cb) => {
+    const h = (_e, ev) => cb(ev);
+    ipcRenderer.on('profiles:changed', h);
+    return () => ipcRenderer.removeListener('profiles:changed', h);
+  },
   onUpdate: (cb) => {
     const a = (_e, info) => cb({ type: 'available', info });
     const p = (_e, progress) => cb({ type: 'progress', progress });

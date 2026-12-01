@@ -46,13 +46,24 @@ function addInstance(data) {
   return inst;
 }
 
-function updateInstance(id, patch) {
+// Re-signing or replacing a clone's app bundle while it runs makes macOS kill
+// it (its code changes underneath it). Quit it gracefully first, do the work,
+// then reopen it if it was running.
+async function whileStopped(inst, work) {
+  const wasRunning = await launcher.isRunning(inst);
+  if (wasRunning) { try { await info.stop(inst); } catch (_) {} }
+  const out = work();
+  if (wasRunning) { try { await launcher.launch(store.get(inst.id) || inst); } catch (_) {} }
+  return out;
+}
+
+async function updateInstance(id, patch) {
   const updated = store.update(id, patch || {});
   // If a custom profile's icon changed, re-apply it to the Dock clone.
   if (updated && updated.mode === 'custom' && patch && (patch.iconData || patch.iconPath || patch.dockIconData)) {
-    try { custom.applyIcon(updated); } catch (_) {}
+    try { await whileStopped(updated, () => custom.applyIcon(updated)); } catch (_) {}
   }
-  return updated;
+  return store.get(id) || updated;
 }
 
 async function removeInstance(id, keepData) {
@@ -86,10 +97,18 @@ function bringToFront(id) { const it = store.get(id); return it ? info.bringToFr
 async function stop(id) { const it = store.get(id); return it ? info.stop(it) : { ok: false }; }
 function reveal(id) { const it = store.get(id); return it ? info.reveal(it) : { ok: false }; }
 
-function rebuild(id) {
+async function rebuild(id) {
   const it = store.get(id);
   if (!it) throw new Error('Profile not found');
-  return store.update(id, custom.rebuild(it));
+  return whileStopped(it, () => store.update(id, custom.rebuild(it)));
+}
+
+// Why a profile stopped on its own (from the watcher); keeps the last 10.
+function recordExit(id, exit) {
+  const it = store.get(id);
+  if (!it) return null;
+  const history = [...(it.exitHistory || []), exit].slice(-10);
+  return store.update(id, { lastExit: exit, exitHistory: history });
 }
 
 // The original registrations every *other* known Claude data dir holds, so an
@@ -138,6 +157,6 @@ module.exports = {
   updateAvailable,
   updateInstance,
   envInfo, listInstances, addInstance, removeInstance, sessionBridge, sessionList, archiveInstance, restoreInstance,
-  launch, status, getDetail, bringToFront, reveal, stop, rebuild,
+  launch, status, getDetail, bringToFront, reveal, stop, rebuild, recordExit,
   getSettings: settings.getSettings, setSettings: settings.setSettings,
 };
