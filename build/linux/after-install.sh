@@ -29,6 +29,9 @@ profile ${executable} "/opt/${sanitizedProductName}/${executable}" flags=(unconf
 EOF
     if apparmor_parser -r "$APPARMOR_PROFILE" 2>/dev/null; then
         SANDBOX_OK=1
+    else
+        # Don't leave a profile AppArmor can't load: it would retry (and log an error) at every boot.
+        rm -f "$APPARMOR_PROFILE"
     fi
 fi
 

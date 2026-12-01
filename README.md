@@ -122,6 +122,36 @@ What to do: enter your **Mac login password** (the one you sign in to the Mac wi
 
 If the prompt keeps coming back or the password is not accepted: confirm you are typing your macOS login password with Caps Lock off, and check that your **login** keychain is unlocked. Open **Keychain Access**; if the login keychain shows a lock icon, click it to unlock with your login password, then open the profile again.
 
+### Linux AppImage on Ubuntu 23.10 and newer
+
+Ubuntu 23.10+ uses AppArmor to block the user namespaces that Chromium's sandbox needs, and an
+AppImage can't install the fix the `.deb` installs. On those systems the AppImage starts itself
+**without the Chromium sandbox** (it adds `--no-sandbox`), so it opens instead of crashing with
+"SUID sandbox helper binary was found, but is not configured correctly". The app runs, with less
+isolation between its window and the rest of your system. Prefer the **`.deb`**, which keeps the sandbox.
+
+If the AppImage doesn't start at all and mentions FUSE, install it with `sudo apt install libfuse2t64`.
+
+**Optional: keep the sandbox for the AppImage.** Allow user namespaces for it with a one-time
+AppArmor profile. Replace the path with where you keep the AppImage:
+
+> Not yet tested. If the AppImage still starts without the sandbox after adding this, use the `.deb` instead.
+
+```bash
+sudo tee /etc/apparmor.d/claude-profiles-appimage >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile claude-profiles-appimage "/home/*/Applications/Claude Profiles-*.AppImage" flags=(unconfined) {
+  userns,
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/claude-profiles-appimage
+```
+
+With the profile in place the AppImage detects that the sandbox works and keeps it on. To undo it, run
+`sudo apparmor_parser -R /etc/apparmor.d/claude-profiles-appimage`, then delete that file.
+
 ## How it works
 
 Each profile is just Claude launched with its own `--user-data-dir`, so it keeps

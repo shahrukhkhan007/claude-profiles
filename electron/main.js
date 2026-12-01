@@ -86,6 +86,15 @@ function createWindow() {
   });
   if (!app.isPackaged && !process.env.CP_E2E) win.loadURL(DEV_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  // Our window only ever shows our own page. Links open in the browser, never inside the app
+  // (matters most where the Linux AppImage has to run without Chromium's sandbox).
+  const openOutside = (url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(url).catch(() => {}); };
+  win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url === win.webContents.getURL()) return; // reload (incl. Vite dev reload)
+    e.preventDefault();
+    openOutside(url);
+  });
 }
 
 // Open the manager window and navigate the renderer to a screen (home/settings/about).

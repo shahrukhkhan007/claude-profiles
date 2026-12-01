@@ -105,6 +105,12 @@ user's conversations.
   AppArmor `userns` profile (falls back to SUID). Keep the rest in sync with
   electron-builder's `templates/linux/after-install.tpl`. Linux icons live in
   `build/icons/` (16–512px); a lone 1024px icon shows as generic in menus/installers.
+- **Linux AppImage on restricted userns (Ubuntu 23.10+)** aborts in Chromium's zygote before
+  any JS runs, so `app.commandLine.appendSwitch('no-sandbox')` and JS relaunches can't fix it.
+  `build/linux/appimage-no-sandbox.js` (an `artifactBuildCompleted` hook) repacks the AppImage
+  with an AppRun that adds `--no-sandbox` only when the sysctl is `1` and
+  `unshare --user --map-root-user` fails. The `.deb` is untouched. Test launches with
+  `systemd-run --user`: a shell started from Claude Desktop inherits its AppArmor profile and hides the crash.
 - Cloned apps prompt once for macOS Keychain access ("Claude Safe Storage") — expected.
 - Don't commit build output: `release/`, `dist/`, `node_modules/`, `.cp-debug.log`.
 

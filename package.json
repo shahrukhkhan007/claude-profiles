@@ -52,6 +52,7 @@
   "build": {
     "appId": "com.shahrukhkhan.claudeprofiles",
     "productName": "Claude Profiles",
+    "artifactBuildCompleted": "build/linux/appimage-no-sandbox.js",
     "files": [
       "dist/**",
       "electron/**",

@@ -12,7 +12,7 @@ export default [
     },
   },
   {
-    files: ['engine/**/*.js', 'electron/**/*.js'],
+    files: ['engine/**/*.js', 'electron/**/*.js', 'build/**/*.js'],
     languageOptions: { sourceType: 'commonjs', globals: { ...globals.node } },
   },
   {
