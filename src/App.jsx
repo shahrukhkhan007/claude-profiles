@@ -187,6 +187,8 @@ function Cropper({ src, onCancel, onDone, out = 1024, frame = 240 }) {
   );
 }
 function Chevron({ open }) { return <svg className={'chev' + (open ? ' open' : '')} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>; }
+function SizeIcon({ shrink }) { return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{shrink ? <><path d="M4 14h6v6" /><path d="M20 10h-6V4" /><path d="M14 10l7-7" /><path d="M3 21l7-7" /></> : <><path d="M15 3h6v6" /><path d="M9 21H3v-6" /><path d="M21 3l-7 7" /><path d="M3 21l7-7" /></>}</svg>; }
+function FullIcon({ exit }) { return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{exit ? <><path d="M8 3v3a2 2 0 0 1-2 2H3" /><path d="M21 8h-3a2 2 0 0 1-2-2V3" /><path d="M3 16h3a2 2 0 0 1 2 2v3" /><path d="M16 21v-3a2 2 0 0 1 2-2h3" /></> : <><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></>}</svg>; }
 function EyeOff() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 3l18 18" /><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.9 8.3 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>; }
 // Order a project's sessions as a tree: each parent followed by the sessions
 // started from it (Claude's "sub-sessions"), indented one level per depth.
@@ -247,6 +249,7 @@ export default function App() {
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [bridgeQuery, setBridgeQuery] = useState('');
   const [bridgeSort, setBridgeSort] = useState('recent');
+  const [bridgeSize, setBridgeSize] = useState('normal'); // 'normal' | 'large' | 'full'
   const [hiddenProjects, setHiddenProjects] = useState(() => new Set());
   const [theme, setTheme] = useState(() => lsGet('theme', 'system'));
   const [glass, setGlass] = useState(() => lsGet('glass', '0') === '1');
@@ -300,6 +303,7 @@ export default function App() {
     setBridgeSel((prev) => { const m = new Set(prev); for (const id of ids) m.delete(id); return m; });
   };
   const showProject = (proj) => { const n = new Set(hiddenProjects); n.delete(proj); saveHidden(n); };
+  const changeBridgeSize = (v) => { setBridgeSize(v); if (api && api.setSettings) api.setSettings({ importDialogSize: v }); };
   const changeSort = (v) => { setBridgeSort(v); if (api && api.setSettings) api.setSettings({ sessionSort: v }); };
   const closeBridge = () => { setBridgeQuery(''); setBridgeFor(null); setBridgeList(null); setBridgeSel(new Set()); setBridgeResult(null); setBridgeBusy(false); setBridgeCollapsed(new Set()); setBridgeTab('new'); };
   const openDetail = async (id) => { setDetail(await api.detail(id)); };
@@ -325,6 +329,7 @@ export default function App() {
       if (s && s.trayGlyph) setTrayGlyph(s.trayGlyph);
       if (s && Array.isArray(s.hiddenProjects)) setHiddenProjects(new Set(s.hiddenProjects));
       if (s && s.sessionSort) setBridgeSort(s.sessionSort);
+      if (s && ['normal', 'large', 'full'].includes(s.importDialogSize)) setBridgeSize(s.importDialogSize);
       if (s && s.autoUpdateCheck === false) setAutoUpd(false);
       if (s && s.autoRelaunchAfterUpdate === false) setAutoRelaunch(false);
       if (v) setAppVersion(v);
@@ -542,8 +547,18 @@ export default function App() {
 
   const BridgeModal = bridgeFor && (
         <div className="overlay" onClick={closeBridge}>
-          <div className="modal bwide" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-h"><h3>Import sessions into “{bridgeFor.name}”</h3>
+          <div key={bridgeSize} className={'modal bwide bsize-' + bridgeSize} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-h bridge-h"><h3 onDoubleClick={() => changeBridgeSize(bridgeSize === 'full' ? 'normal' : 'full')}>Import sessions into “{bridgeFor.name}”</h3>
+              <div className="bsize-btns">
+                {bridgeSize !== 'full' && (
+                  <button type="button" className="iconbtn" onClick={() => changeBridgeSize(bridgeSize === 'large' ? 'normal' : 'large')} title={bridgeSize === 'large' ? 'Smaller' : 'Larger'} aria-label={bridgeSize === 'large' ? 'Make the dialog smaller' : 'Make the dialog larger'}>
+                    {bridgeSize === 'large' ? <SizeIcon shrink /> : <SizeIcon />}
+                  </button>
+                )}
+                <button type="button" className="iconbtn" onClick={() => changeBridgeSize(bridgeSize === 'full' ? 'normal' : 'full')} title={bridgeSize === 'full' ? 'Exit full screen' : 'Full screen'} aria-label={bridgeSize === 'full' ? 'Exit full screen' : 'Full screen'}>
+                  <FullIcon exit={bridgeSize === 'full'} />
+                </button>
+              </div>
               <p>Pick which of this machine’s local Claude Code sessions to show in this profile. It only adds sidebar entries and backs up first, and never changes your conversations. The profile must be fully quit.</p></div>
             <div className="bridge-body">
               {bridgeBusy && !bridgeList && (
